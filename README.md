@@ -6,6 +6,16 @@ Website: https://dxisle.de
 
 Mit DxIsle kannst du deine aktuelle Position auf der Karte verfolgen, Räume erstellen oder bestehenden Räumen beitreten und deine eigenen Vitalwerte direkt in der Desktop-Anwendung anzeigen lassen.
 
+## Wichtig – Sicherheit und Spielintegrität
+
+DxIsle greift nicht in den laufenden Spielprozess ein. Es werden weder Spieldaten manipuliert noch Änderungen am Spiel vorgenommen. Auch ein Auslesen des Arbeitsspeichers (RAM) oder eine Prozessinjektion findet nicht statt.
+
+Alle Informationen werden ausschließlich aus Daten ausgelesen, die The Isle lokal auf deinem eigenen PC speichert. Für die Positionsverfolgung werden die auf deinem Bildschirm angezeigten Koordinaten verwendet. Die Vitalwerte stammen aus den lokal gespeicherten TempData-Dateien.
+
+DxIsle arbeitet somit ausschließlich mit lokal verfügbaren Informationen und verändert weder das Spiel noch dessen Dateien.
+
+**Es gibt keine bekannten Eingriffe in das Spiel, die durch DxIsle vorgenommen werden.** Eine hundertprozentige Garantie gegen einen möglichen Bann können wir allerdings nicht geben, da darüber letztlich nur die Entwickler von The Isle verbindlich entscheiden können.
+
 ## Funktionen
 
 - **Live-Positionsverfolgung:** Erkennung deiner Koordinaten über die Bildschirmfreigabe und OCR.
