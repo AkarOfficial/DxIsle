@@ -964,12 +964,15 @@ function applyManualCoords() {
 
 // ── Canvas / Map ──
 
+let initialMapFitApplied = false;
+
 function resize() {
   if (!canvas.parentElement) return;
   canvas.width = canvas.parentElement.clientWidth;
   canvas.height = canvas.parentElement.clientHeight;
 }
 window.addEventListener('resize', resize);
+resize(); // Apply the initial full-map fit immediately on startup.
 
 canvas.addEventListener('mousedown', e => {
   dragging = true;
@@ -1054,18 +1057,19 @@ function draw() {
   ctx.fillStyle = '#0a0e17';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  let anyReady = false;
-  for (const [, p] of players) {
-    if (p.lat != null) { anyReady = true; break; }
-  }
+  // Map image must also render when no online players are connected.
+  // In offline mode the player list is intentionally empty, but the local map
+  // and local OCR position still need to be displayed.
 
-  if (!anyReady && players.size === 0) {
-    ctx.fillStyle = '#5ccfe6';
-    ctx.font = '16px Consolas';
-    ctx.textAlign = 'center';
-    ctx.fillText(t('waitingPlayers'), canvas.width / 2, canvas.height / 2);
-    requestAnimationFrame(draw);
-    return;
+  // Fit the complete map once the real canvas size and map image are available.
+  if (!initialMapFitApplied && mapLoaded && canvas.width > 0 && canvas.height > 0) {
+    const mapWidth = MAP_BOUNDS.maxX - MAP_BOUNDS.minX;
+    const mapHeight = MAP_BOUNDS.maxY - MAP_BOUNDS.minY;
+    zoom = Math.min((canvas.width * 0.94) / mapWidth, (canvas.height * 0.94) / mapHeight);
+    viewX = -((MAP_BOUNDS.minX + MAP_BOUNDS.maxX) / 2);
+    viewY = -((MAP_BOUNDS.minY + MAP_BOUNDS.maxY) / 2);
+    autoCenter = false;
+    initialMapFitApplied = true;
   }
 
   // Map image
