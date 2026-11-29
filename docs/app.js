@@ -96,7 +96,8 @@ async function confirmScreenShare() { closeShareGuide(); await startCaptureAfter
 // ── Server Config ──
 // For local dev: 'ws://localhost:3000'
 // For production: 'wss://your-app.fly.dev'
-const WS_URL = 'ws://127.0.0.1:8000/ws';
+// Oeffentliche Online-Verbindung. Der Desktop-Offline-Modus verwendet keine WebSocket-Verbindung.
+const WS_URL = 'wss://api.dxisle.de/ws';
 
 // ── Constants ──
 const MAX_PLAYERS = 8;
