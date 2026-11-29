@@ -14,7 +14,6 @@ Alle Informationen werden ausschließlich aus Daten ausgelesen, die The Isle lok
 
 DxIsle arbeitet somit ausschließlich mit lokal verfügbaren Informationen und verändert weder das Spiel noch dessen Dateien.
 
-**Es gibt keine bekannten Eingriffe in das Spiel, die durch DxIsle vorgenommen werden.** Eine hundertprozentige Garantie gegen einen möglichen Bann können wir allerdings nicht geben, da darüber letztlich nur die Entwickler von The Isle verbindlich entscheiden können.
 
 ## Funktionen
 
