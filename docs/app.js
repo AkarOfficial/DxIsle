@@ -96,7 +96,9 @@ async function confirmScreenShare() { closeShareGuide(); await startCaptureAfter
 // ── Server Config ──
 // For local dev: 'ws://localhost:3000'
 // For production: 'wss://your-app.fly.dev'
-const WS_URL = 'wss://api.dxisle.de/ws';
+const WS_URL = (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+  ? 'ws://127.0.0.1:8000/ws'
+  : 'wss://api.dxisle.de/ws';
 
 // ── Constants ──
 const MAX_PLAYERS = 8;
@@ -669,6 +671,12 @@ function handleServerMessage(msg) {
       break;
     }
 
+    case 'vitals_update':
+      // Diese Nachricht wird vom Backend ausschließlich an die sendende
+      // WebSocket-Verbindung zurückgegeben.
+      renderOwnVitals(msg);
+      break;
+
     case 'player_left':
       players.delete(msg.playerId);
       waypoints.delete(msg.playerId);
@@ -747,6 +755,7 @@ function enterTracker() {
   }
   resize();
   draw();
+  renderOwnVitals(ownVitalsState);
 }
 
 function leaveRoom() {
@@ -755,6 +764,7 @@ function leaveRoom() {
   players.clear();
   roomCode = null;
   playerId = null;
+  clearOwnVitals();
 
   document.getElementById('lobby').classList.remove('hidden');
   document.getElementById('tracker').classList.remove('active');
@@ -866,6 +876,98 @@ function renderSidebar() {
     document.getElementById('long-val').textContent = local.long != null ? local.long.toFixed(3) : '---';
     document.getElementById('alt-val').textContent = local.alt != null ? local.alt.toFixed(3) : '---';
   }
+}
+
+// ── Private Survival Vitals (nur lokale eigene Sitzung) ──
+
+let ownVitalsState = { valid: false };
+
+function ensureOwnVitalsPanel() {
+  const map = document.getElementById('map-container');
+  if (!map) return null;
+  let panel = document.getElementById('dx-own-vitals');
+  if (panel) return panel;
+
+  if (!document.getElementById('dx-own-vitals-style')) {
+    const style = document.createElement('style');
+    style.id = 'dx-own-vitals-style';
+    style.textContent = `
+      #dx-own-vitals {
+        position:absolute; z-index:45; top:14px; left:14px; width:220px;
+        padding:12px 13px 10px; color:#eee;
+        background:rgba(24,25,27,.94); border:1px solid #484b50;
+        border-radius:13px; box-shadow:0 8px 24px rgba(0,0,0,.42);
+        font:12px Inter,"Segoe UI",Arial,sans-serif;
+        pointer-events:none; backdrop-filter:blur(8px);
+        display:none;
+      }
+      #dx-own-vitals .dx-v-heading {
+        display:flex; justify-content:space-between; align-items:center;
+        margin-bottom:11px; padding-bottom:8px; border-bottom:1px solid #3b3e42;
+        color:#ff922f; font-size:10px; font-weight:900; letter-spacing:1px;
+      }
+      #dx-own-vitals .dx-v-dot { width:7px; height:7px; border-radius:50%; background:#777; }
+      #dx-own-vitals .dx-v-dot.live { background:#83c783; box-shadow:0 0 7px #83c783; }
+      #dx-own-vitals .dx-v-row { display:flex; justify-content:space-between; margin:7px 0 4px; }
+      #dx-own-vitals .dx-v-row span { color:#c5c7ca; }
+      #dx-own-vitals .dx-v-row strong { color:#fff; font-variant-numeric:tabular-nums; }
+      #dx-own-vitals .dx-v-track { height:5px; overflow:hidden; background:#383b3f; border-radius:5px; }
+      #dx-own-vitals .dx-v-track i { display:block; width:0; height:100%; background:#ff922f; border-radius:5px; }
+      #dx-own-vitals-meta { margin-top:10px; color:#92969b; font-size:9px; line-height:1.4; }
+    `;
+    document.head.appendChild(style);
+  }
+
+  panel = document.createElement('section');
+  panel.id = 'dx-own-vitals';
+  panel.innerHTML = `
+    <div class="dx-v-heading"><span>ÜBERLEBENSWERTE · DU</span><span class="dx-v-dot"></span></div>
+    <div class="dx-v-row"><span>Leben</span><strong data-v="health">—</strong></div>
+    <div class="dx-v-track"><i data-b="health"></i></div>
+    <div class="dx-v-row"><span>Essen</span><strong data-v="food">—</strong></div>
+    <div class="dx-v-track"><i data-b="food"></i></div>
+    <div class="dx-v-row"><span>Trinken</span><strong data-v="water">—</strong></div>
+    <div class="dx-v-track"><i data-b="water"></i></div>
+    <div class="dx-v-row"><span>Wachstum</span><strong data-v="growth">—</strong></div>
+    <div class="dx-v-track"><i data-b="growth"></i></div>
+    <div id="dx-own-vitals-meta">Warte auf eigene Spieldaten …</div>`;
+  map.appendChild(panel);
+  return panel;
+}
+
+function renderOwnVitals(payload) {
+  ownVitalsState = payload || { valid: false };
+  const panel = ensureOwnVitalsPanel();
+  if (!panel) return;
+
+  const inRoom = !!(roomCode && playerId && document.getElementById('tracker')?.classList.contains('active'));
+  panel.style.display = inRoom ? 'block' : 'none';
+  const dot = panel.querySelector('.dx-v-dot');
+
+  for (const key of ['health', 'food', 'water', 'growth']) {
+    const label = panel.querySelector(`[data-v="${key}"]`);
+    const bar = panel.querySelector(`[data-b="${key}"]`);
+    const value = payload && payload.valid ? Number(payload[key]) : null;
+    if (label) label.textContent = Number.isFinite(value) ? `${Math.round(value * 100)} %` : '—';
+    if (bar) bar.style.width = Number.isFinite(value) ? `${Math.max(0, Math.min(1, value)) * 100}%` : '0%';
+  }
+  const meta = document.getElementById('dx-own-vitals-meta');
+  if (meta) meta.textContent = payload && payload.valid
+    ? `${payload.dinosaur || 'Dinosaurier'} · ${payload.modified_local || 'aktuell'}`
+    : (payload && payload.message) || 'Keine aktuelle TempData-Datei.';
+  if (dot) dot.classList.toggle('live', !!(payload && payload.valid));
+}
+
+// Called only by the local PySide6 desktop wrapper.
+// The browser-only website never reads local game files.
+window.dxIsleSubmitVitals = function(payload) {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !playerId || !roomCode) return;
+  wsSend({ type: 'vitals', ...payload });
+};
+
+function clearOwnVitals() {
+  ownVitalsState = { valid: false };
+  renderOwnVitals({ valid: false, message: 'Keine aktuellen lokalen Spieldaten.' });
 }
 
 // ── Position Update (called from ocr.js) ──
