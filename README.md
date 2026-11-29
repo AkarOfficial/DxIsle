@@ -14,6 +14,12 @@ Alle Informationen werden ausschließlich aus Daten ausgelesen, die The Isle lok
 
 DxIsle arbeitet somit ausschließlich mit lokal verfügbaren Informationen und verändert weder das Spiel noch dessen Dateien.
 
+Da meine Programme nicht digital signiert sind (ein entsprechendes Zertifikat kostet Geld), erkennt Windows DxIsle noch nicht und zeigt möglicherweise vor der Installation eine Sicherheitswarnung an.
+
+In diesem Fall einfach auf „Weitere Informationen“ und anschließend auf „Trotzdem ausführen“ klicken, um die Installation fortzusetzen.
+
+Der komplette Quellcode ist öffentlich auf GitHub einsehbar. Ihr könnt also jederzeit selbst überprüfen, was das Programm macht. :)
+
 
 ## Funktionen
 
