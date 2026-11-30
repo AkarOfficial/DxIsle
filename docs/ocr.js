@@ -14,6 +14,8 @@ let baseVideoWidth = 0;    // Video width when region was selected
 let baseVideoHeight = 0;   // Video height when region was selected
 let ocrWorker = null;
 let ocrRunning = false;
+let ocrLoopTimer = null;
+let ocrLoopInFlight = false;
 let lastCoords = null;
 let ocrLastSuccess = 0;
 let consecutiveRejects = 0;
@@ -30,6 +32,9 @@ const ALT_RE = /Alt[:\s]*(-?[\d,]+\.?\d*)/;
 // ── Screen Capture ──
 
 async function startScreenCapture() {
+  // An explicit new share replaces the previous stream.
+  stopScreenCapture();
+
   try {
     mediaStream = await navigator.mediaDevices.getDisplayMedia({
       video: { cursor: 'never' },
@@ -44,44 +49,70 @@ async function startScreenCapture() {
   }
 
   const videoTrack = mediaStream.getVideoTracks()[0];
+  if (videoTrack) {
+    videoTrack.addEventListener('ended', handleScreenCaptureEnded, { once: true });
+  }
 
-  // Handle user stopping share via browser UI
-  videoTrack.addEventListener('ended', () => {
-    stopOCR();
-    const btn = document.getElementById('capture-btn');
-    btn.textContent = 'SHARE SCREEN';
-    btn.classList.remove('active-capture');
-    updateOCRStatus('offline');
-  });
-
-  // Hidden video element to receive stream
   videoElement = document.createElement('video');
   videoElement.srcObject = mediaStream;
   videoElement.autoplay = true;
   videoElement.muted = true;
+  videoElement.playsInline = true;
 
-  await new Promise(resolve => {
-    videoElement.onloadedmetadata = resolve;
-  });
-  await videoElement.play();
+  try {
+    await new Promise((resolve, reject) => {
+      if (videoElement.readyState >= 1) return resolve();
+      videoElement.onloadedmetadata = resolve;
+      videoElement.onerror = () => reject(new Error('Could not initialize screen video.'));
+    });
+    await videoElement.play();
+  } catch (err) {
+    stopScreenCapture();
+    alert('Screen capture failed: ' + err.message);
+    return false;
+  }
 
-  // Offscreen canvas for frame capture
   captureCanvas = document.createElement('canvas');
   captureCanvas.width = videoElement.videoWidth;
   captureCanvas.height = videoElement.videoHeight;
   captureCtx = captureCanvas.getContext('2d', { willReadFrequently: true });
-
   return true;
 }
 
-function stopScreenCapture() {
-  if (mediaStream) {
-    mediaStream.getTracks().forEach(t => t.stop());
-    mediaStream = null;
-  }
+function clearCaptureReferences() {
   videoElement = null;
   captureCanvas = null;
   captureCtx = null;
+}
+
+function handleScreenCaptureEnded() {
+  // Browser/OS/user ended the actual track. OCR shutdown must not stop it again.
+  stopOCR();
+  mediaStream = null;
+  clearCaptureReferences();
+  cropRegion = null;
+  cropRegionBase = null;
+
+  const btn = document.getElementById('capture-btn');
+  if (btn) {
+    btn.textContent = 'SHARE SCREEN';
+    btn.classList.remove('active-capture');
+  }
+  updateOCRStatus('offline');
+}
+
+function stopScreenCapture() {
+  // Explicit stop or replacement of the share.
+  stopOCR();
+  if (mediaStream) {
+    mediaStream.getTracks().forEach(track => {
+      try { track.stop(); } catch (_) {}
+    });
+    mediaStream = null;
+  }
+  clearCaptureReferences();
+  cropRegion = null;
+  cropRegionBase = null;
 }
 
 // ── Region Selection (replaces setup_region.py) ──
@@ -316,17 +347,36 @@ function parseCoords(text) {
 
 // ── OCR Loop ──
 
-async function ocrLoop() {
-  if (!ocrRunning || !cropRegion || !ocrWorker || !videoElement) return;
+function scheduleOCRLoop(delay = 0) {
+  if (!ocrRunning || ocrLoopTimer !== null) return;
+  ocrLoopTimer = setTimeout(() => {
+    ocrLoopTimer = null;
+    ocrLoop();
+  }, delay);
+}
 
+async function ocrLoop() {
+  if (!ocrRunning) return;
+
+  if (ocrLoopInFlight) {
+    scheduleOCRLoop(10);
+    return;
+  }
+
+  if (!cropRegion || !ocrWorker || !videoElement || !mediaStream ||
+      videoElement.readyState < 2 || !videoElement.videoWidth || !videoElement.videoHeight) {
+    // A temporarily unavailable frame is not a reason to end screen sharing.
+    scheduleOCRLoop(50);
+    return;
+  }
+
+  ocrLoopInFlight = true;
   try {
     const processedCanvas = preprocessFrame();
     const { data: { text } } = await ocrWorker.recognize(processedCanvas);
-
     const coords = parseCoords(text);
 
     if (coords) {
-      // Jump rejection (matches server.py threshold of 50000)
       let valid = true;
       if (lastCoords) {
         if (Math.abs(coords.lat - lastCoords.lat) > 50000) valid = false;
@@ -341,7 +391,6 @@ async function ocrLoop() {
         updateOCRStatus('active');
       } else {
         consecutiveRejects++;
-        // After 3 consecutive rejects (~0.6s at 5Hz), assume legitimate teleport (death/respawn/new server)
         if (consecutiveRejects >= 3) {
           consecutiveRejects = 0;
           clearMyTrail();
@@ -353,24 +402,31 @@ async function ocrLoop() {
       }
     }
   } catch (err) {
-    // Silent — OCR fails when Tab menu is closed (expected)
-  }
-
-  // Update status based on time since last success
-  const elapsed = Date.now() - ocrLastSuccess;
-  if (ocrLastSuccess > 0 && elapsed > 5000) {
-    updateOCRStatus('stale');
-  }
-
-  // Schedule next iteration (~5 Hz, self-adjusting)
-  if (ocrRunning) {
-    setTimeout(ocrLoop, 200);
+    // OCR/frame errors are transient; preserve the screen stream and retry.
+    console.warn('[OCR] Temporary recognition error; retrying:', err);
+  } finally {
+    ocrLoopInFlight = false;
+    if (ocrLastSuccess > 0 && Date.now() - ocrLastSuccess > 5000) {
+      updateOCRStatus('stale');
+    }
+    scheduleOCRLoop(0);
   }
 }
 
 // ── Public API ──
 
 async function beginCapture() {
+  // Clicking the active capture button is the explicit manual stop action.
+  if (mediaStream) {
+    stopScreenCapture();
+    const activeBtn = document.getElementById('capture-btn');
+    if (activeBtn) {
+      activeBtn.textContent = 'SHARE SCREEN';
+      activeBtn.classList.remove('active-capture');
+    }
+    updateOCRStatus('offline');
+    return;
+  }
   // Show a clear DxIsle instruction first. The native browser picker itself
   // cannot be styled by a webpage, so the user opens it with the next click.
   const guide = document.getElementById('screen-share-guide');
@@ -398,8 +454,8 @@ async function startCaptureAfterGuide() {
   btn.textContent = 'Select region...';
   const region = await selectRegion();
   if (!region) {
-    stopScreenCapture();
-    btn.textContent = 'SHARE SCREEN';
+    btn.textContent = 'SCREEN SHARED';
+    btn.classList.add('active-capture');
     return;
   }
   btn.textContent = 'Loading OCR engine...';
@@ -408,15 +464,21 @@ async function startCaptureAfterGuide() {
   btn.classList.add('active-capture');
   updateOCRStatus('offline');
   ocrRunning = true;
-  ocrLoop();
+  scheduleOCRLoop(0);
 }
 
 function stopOCR() {
   ocrRunning = false;
-  stopScreenCapture();
-  cropRegion = null;
-  cropRegionBase = null;
+
+  if (ocrLoopTimer !== null) {
+    clearTimeout(ocrLoopTimer);
+    ocrLoopTimer = null;
+  }
+
+  // Do not stop mediaStream here. It remains active until the user clicks
+  // the active share button, starts a replacement share, or the track ends.
   lastCoords = null;
+  consecutiveRejects = 0;
   tmpCanvas = null;
   tmpCtx = null;
   procCanvas = null;

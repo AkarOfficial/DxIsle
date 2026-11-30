@@ -872,18 +872,16 @@ function renderSidebar() {
 // ── Position Update (called from ocr.js) ──
 
 function updateMyPosition(lat, long, alt) {
-  if (!ws || !playerId) return;
+  if (!playerId) return;
 
   const now = Date.now();
-  if (now - lastWrite < WRITE_THROTTLE_MS) return;
-  lastWrite = now;
 
-  // Update local player trail immediately (don't wait for server echo)
+  // Apply every valid OCR result to the local marker immediately.
   const local = players.get(playerId);
   if (local) {
     const last = local.trail[local.trail.length - 1];
     if (!last || last[0] !== lat || last[1] !== long) {
-      local.trail.push([lat, long, Date.now()]);
+      local.trail.push([lat, long, now]);
       if (local.trail.length > MAX_TRAIL) local.trail = local.trail.slice(-MAX_TRAIL);
     }
     local.lat = lat;
@@ -892,7 +890,11 @@ function updateMyPosition(lat, long, alt) {
     local.lastUpdate = now;
   }
 
-  wsSend({ type: 'position', lat, long, alt });
+  // Throttle only network traffic; never delay the local marker.
+  if (ws && now - lastWrite >= WRITE_THROTTLE_MS) {
+    lastWrite = now;
+    wsSend({ type: 'position', lat, long, alt });
+  }
   renderSidebar();
 }
 
