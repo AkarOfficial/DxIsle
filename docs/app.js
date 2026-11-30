@@ -46,7 +46,7 @@ const TRANSLATIONS = {
     shareScreen:'BILDSCHIRM TEILEN', shareGuideTitle:'Wähle jetzt The Isle aus', shareGuideIntro:'Gleich öffnet sich das Auswahlfenster deines Browsers. Wähle dort dein Spielfenster aus.', shareGuideTargetTitle:'Das musst du auswählen', shareGuideTargetText:'Wähle im Browserdialog das Fenster oder den Tab von The Isle. Bestätige anschließend die Bildschirmfreigabe, falls du gefragt wirst.', shareGuideCancel:'ABBRECHEN', shareGuideContinue:'JETZT SPIELFENSTER AUSWÄHLEN', guideTitle:'ANLEITUNG', trackStep1:'1. Gehe auf einen Server in The Isle und drücke Tab, um das Dino Menü zu öffnen.',
     trackStep2:'2. Wechsle anschließend zur Website oder zum Programm und klicke auf „Bildschirm teilen“.',
     trackStep3:'3. Wähle die Anwendung The Isle im Dropdown Menü aus.',
-    trackStep4:'4. Ziehe nun einen Rahmen um deine Koordinaten.',
+    trackStep4:'4. Ziehe nun einen Rahmen um deine Koordinaten und Asset Location.',
     trackStep5:'5. Jedes Mal, wenn du im Spiel Tab drückst, wird deine Position aktualisiert.',
     manualCoordinates:'Koordinaten manuell eingeben', apply:'ÜBERNEHMEN', mapOverlays:'Kartenebenen',
     migration:'MIGRATION', sanctuaries:'SCHUTZGEBIETE', salt:'SALZ', foodOverlays:'Nahrungspunkte',
