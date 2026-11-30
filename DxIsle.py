@@ -1,5 +1,8 @@
 import json
 import sys
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from survival_vitals import SurvivalVitalsReader
@@ -16,9 +19,51 @@ from PySide6.QtWebEngineCore import (
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 
-DXISLE_URL = "http://127.0.0.1:5500/"
+DXISLE_URL = ""  # Wird beim Start auf den eingebetteten lokalen Website-Server gesetzt.
 BAR_COLOR = "#171819"
 BAR_TEXT = "#F2F2F2"
+
+
+class QuietStaticHandler(SimpleHTTPRequestHandler):
+    """Statischer Website-Server ohne Konsolenausgaben."""
+
+    def log_message(self, format, *args):
+        pass
+
+
+class LocalWebsiteServer:
+    """Stellt die mitgelieferte Website lokal bereit – ohne externen Server."""
+
+    def __init__(self):
+        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            base_dir = Path(sys._MEIPASS)
+        else:
+            base_dir = Path(__file__).resolve().parent
+        self.website_dir = base_dir / "website"
+        if not (self.website_dir / "index.html").is_file():
+            raise FileNotFoundError(
+                f"Die mitgelieferten Website-Dateien fehlen: {self.website_dir}"
+            )
+
+        handler = partial(QuietStaticHandler, directory=str(self.website_dir))
+        # Dynamischer lokaler Port vermeidet Konflikte mit anderen Anwendungen.
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            name="DxIsle-LocalWebsite",
+            daemon=True,
+        )
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
+
+    def start(self):
+        self.thread.start()
+        return self.url
+
+    def stop(self):
+        if self.thread.is_alive():
+            self.server.shutdown()
+        self.server.server_close()
 
 
 class DesktopSourceDialog(QDialog):
@@ -162,10 +207,205 @@ class TitleBar(QWidget):
 
 
 
-VITALS_BRIDGE_SCRIPT = r"""
-if (typeof window.dxIsleSubmitVitals === 'function') {
-    window.dxIsleSubmitVitals(window.__dxIsleVitalsPayload || {});
-}
+VITALS_OVERLAY_SCRIPT = r"""
+(() => {
+    const payload = window.__dxIsleVitalsPayload || {};
+    const tracker = document.getElementById('tracker');
+    const map = document.getElementById('map-container');
+    if (!tracker || !map) return;
+
+    let panel = document.getElementById('dx-vitals-panel');
+    if (!panel) {
+        panel = document.createElement('section');
+        panel.id = 'dx-vitals-panel';
+        panel.innerHTML = `
+          <div class="dx-vitals-heading">
+            <span>ÜBERLEBENSWERTE</span>
+            <span class="dx-vitals-dot"></span>
+          </div>
+          <div class="dx-vitals-row"><span>Leben</span><strong id="dx-vital-health">—</strong></div>
+          <div class="dx-vitals-track"><i id="dx-vital-health-bar"></i></div>
+          <div class="dx-vitals-row"><span>Essen</span><strong id="dx-vital-food">—</strong></div>
+          <div class="dx-vitals-track"><i id="dx-vital-food-bar"></i></div>
+          <div class="dx-vitals-row"><span>Trinken</span><strong id="dx-vital-water">—</strong></div>
+          <div class="dx-vitals-track"><i id="dx-vital-water-bar"></i></div>
+          <div class="dx-vitals-row"><span>Wachstum</span><strong id="dx-vital-growth">—</strong></div>
+          <div class="dx-vitals-track"><i id="dx-vital-growth-bar"></i></div>
+          <div id="dx-vitals-meta">Warte auf aktuelle Spieldaten …</div>`;
+        const style = document.createElement('style');
+        style.id = 'dx-vitals-style';
+        style.textContent = `
+          #dx-vitals-panel {
+            position:absolute; z-index:50; top:14px; left:14px;
+            width:220px; padding:12px 13px 10px;
+            color:#eee; background:rgba(24,25,27,.94);
+            border:1px solid #484b50; border-radius:13px;
+            box-shadow:0 8px 24px rgba(0,0,0,.42);
+            font:12px Inter,"Segoe UI",Arial,sans-serif;
+            pointer-events:none; backdrop-filter:blur(8px);
+          }
+          .dx-vitals-heading {
+            display:flex; justify-content:space-between; align-items:center;
+            margin-bottom:11px; padding-bottom:8px;
+            border-bottom:1px solid #3b3e42; color:#ff922f;
+            font-size:10px; font-weight:900; letter-spacing:1px;
+          }
+          .dx-vitals-dot { width:7px; height:7px; border-radius:50%; background:#777; }
+          .dx-vitals-dot.live { background:#83c783; box-shadow:0 0 7px #83c783; }
+          .dx-vitals-row { display:flex; justify-content:space-between; margin:7px 0 4px; }
+          .dx-vitals-row span { color:#c5c7ca; }
+          .dx-vitals-row strong { color:#fff; font-variant-numeric:tabular-nums; }
+          .dx-vitals-track { height:5px; overflow:hidden; background:#383b3f; border-radius:5px; }
+          .dx-vitals-track i { display:block; width:0; height:100%; background:#ff922f; border-radius:5px; }
+          #dx-vitals-meta { margin-top:10px; color:#92969b; font-size:9px; line-height:1.4; }
+        `;
+        document.head.appendChild(style);
+        map.appendChild(panel);
+    }
+
+    const roomCode = document.getElementById('room-code-display');
+    const inRoom = tracker.classList.contains('active')
+        && roomCode && roomCode.textContent.trim()
+        && roomCode.textContent.trim() !== '------';
+    panel.style.display = inRoom ? 'block' : 'none';
+    if (!window.__dxVitalsRoomWatcher) {
+        window.__dxVitalsRoomWatcher = setInterval(() => {
+            const currentTracker = document.getElementById('tracker');
+            const currentCode = document.getElementById('room-code-display');
+            const currentPanel = document.getElementById('dx-vitals-panel');
+            const joined = currentTracker
+                && currentTracker.classList.contains('active')
+                && currentCode && currentCode.textContent.trim()
+                && currentCode.textContent.trim() !== '------';
+            if (currentPanel) currentPanel.style.display = joined ? 'block' : 'none';
+        }, 500);
+    }
+    if (!inRoom) return;
+
+    const setValue = (key, value) => {
+        const label = document.getElementById('dx-vital-' + key);
+        const bar = document.getElementById('dx-vital-' + key + '-bar');
+        if (label) label.textContent = value == null ? '—' : Math.round(value * 100) + ' %';
+        if (bar) bar.style.width = value == null ? '0%' : (Math.max(0, Math.min(1, value)) * 100) + '%';
+    };
+
+    if (!payload || !payload.valid) {
+        ['health','food','water','growth'].forEach(k => setValue(k, null));
+        const meta = document.getElementById('dx-vitals-meta');
+        if (meta) meta.textContent = payload && payload.message
+            ? payload.message : 'Keine aktuelle TempData-Datei (max. 3 Minuten).';
+        const dot = panel.querySelector('.dx-vitals-dot');
+        if (dot) dot.classList.remove('live');
+        return;
+    }
+
+    setValue('health', payload.health);
+    setValue('food', payload.food);
+    setValue('water', payload.water);
+    setValue('growth', payload.growth);
+    const meta = document.getElementById('dx-vitals-meta');
+    if (meta) meta.textContent = (payload.dinosaur || 'Dinosaurier')
+        + ' · Datei geändert: ' + payload.modified_local;
+    const dot = panel.querySelector('.dx-vitals-dot');
+    if (dot) dot.classList.add('live');
+})();
+"""
+
+
+
+DESKTOP_OFFLINE_SCRIPT = r"""
+(() => {
+    if (window.__dxDesktopOfflineButtonInstalled) return;
+    const lobby = document.getElementById('lobby');
+    const row = lobby && lobby.querySelector('.btn-row');
+    if (!row || typeof players === 'undefined' || typeof enterTracker !== 'function') return;
+
+    window.__dxDesktopOfflineButtonInstalled = true;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'dx-desktop-offline-button';
+    button.className = 'btn';
+    button.textContent = 'OFFLINE MODE';
+    button.title = 'Nur eigene Koordinaten und Vitalwerte lokal anzeigen';
+    button.style.cssText = 'width:100%;margin-top:10px;border:1px solid #5ccfe6;color:#000000 !important;-webkit-text-fill-color:#000000 !important;';
+    row.insertAdjacentElement('afterend', button);
+
+    window.__dxDesktopOriginalUpdateMyPosition = updateMyPosition;
+    window.__dxDesktopOriginalLeaveRoom = leaveRoom;
+
+    window.__dxDesktopStartOffline = function() {
+        const nameInput = document.getElementById('player-name');
+        const name = nameInput ? nameInput.value.trim() : '';
+        if (ws) {
+            try { ws.close(); } catch (_) {}
+            ws = null;
+        }
+        // Keep the existing screen-share/OCR session alive when switching to offline mode.
+        window.__dxDesktopOfflineMode = true;
+        playerName = name || 'You';
+        playerColor = playerColor || '#5ccfe6';
+        roomCode = 'OFFLINE';
+        playerId = 'dx-local-player';
+        players.clear();
+        players.set(playerId, {
+            name: playerName,
+            color: playerColor,
+            lat: null,
+            long: null,
+            alt: null,
+            lastUpdate: null,
+            trail: []
+        });
+
+        updateMyPosition = function(lat, long, alt) {
+            if (!window.__dxDesktopOfflineMode || !playerId) return;
+            const now = Date.now();
+            if (now - lastWrite < WRITE_THROTTLE_MS) return;
+            lastWrite = now;
+            const local = players.get(playerId);
+            if (!local) return;
+            const last = local.trail[local.trail.length - 1];
+            if (!last || last[0] !== lat || last[1] !== long) {
+                local.trail.push([lat, long, now]);
+                if (local.trail.length > MAX_TRAIL) local.trail = local.trail.slice(-MAX_TRAIL);
+            }
+            local.lat = lat;
+            local.long = long;
+            local.alt = alt;
+            local.lastUpdate = now;
+            renderSidebar();
+        };
+
+        leaveRoom = function() {
+            window.__dxDesktopOfflineMode = false;
+            if (typeof stopOCR === 'function') stopOCR();
+            updateMyPosition = window.__dxDesktopOriginalUpdateMyPosition;
+            leaveRoom = window.__dxDesktopOriginalLeaveRoom;
+            window.__dxDesktopOriginalLeaveRoom();
+        };
+
+        enterTracker();
+        const badge = document.getElementById('room-badge');
+        if (badge) {
+            badge.style.cursor = 'default';
+            badge.onclick = null;
+            badge.title = 'Offline – lokale Erfassung';
+        }
+        const code = document.getElementById('room-code-display');
+        if (code) code.textContent = 'OFFLINE';
+        const colorPicker = document.getElementById('player-color');
+        if (colorPicker) colorPicker.disabled = false;
+        const captureButton = document.getElementById('capture-btn');
+        if (captureButton) {
+            captureButton.textContent = 'SHARE SCREEN';
+            captureButton.classList.remove('active-capture');
+        }
+        const error = document.getElementById('lobby-error');
+        if (error) error.textContent = '';
+    };
+
+    button.addEventListener('click', () => window.__dxDesktopStartOffline());
+})();
 """
 
 
@@ -255,13 +495,21 @@ class DxIsleWindow(QMainWindow):
         # Sofortiger erster Scan; danach erneuter Scan alle 5 Sekunden.
         self.refresh_vitals()
 
+
+    def closeEvent(self, event):
+        try:
+            self.local_website_server.stop()
+        except Exception:
+            pass
+        super().closeEvent(event)
+
     def refresh_vitals(self):
         payload = self.vitals_reader.read_latest()
         script = (
             "window.__dxIsleVitalsPayload = "
             + json.dumps(payload, ensure_ascii=True)
             + ";"
-            + VITALS_BRIDGE_SCRIPT
+            + VITALS_OVERLAY_SCRIPT
         )
         self.page.runJavaScript(script)
 
@@ -292,6 +540,9 @@ class DxIsleWindow(QMainWindow):
             self.setWindowTitle("DxIsle - Verbindung prüfen")
         else:
             self.refresh_vitals()
+            # Desktop-only Erweiterung: Offline-Button und lokale OCR-Position.
+            # Die Website-Dateien und der öffentliche Online-Modus bleiben unverändert.
+            self.page.runJavaScript(DESKTOP_OFFLINE_SCRIPT)
 
     def _download_requested(self, download):
         downloads = Path.home() / "Downloads"
@@ -301,10 +552,26 @@ class DxIsleWindow(QMainWindow):
 
 
 def main():
+    global DXISLE_URL
+
     app = QApplication(sys.argv)
     app.setApplicationName("DxIsle")
     app.setOrganizationName("DxIsle")
+
+    try:
+        local_website_server = LocalWebsiteServer()
+        DXISLE_URL = local_website_server.start()
+    except Exception as exc:
+        QMessageBox.critical(
+            None,
+            "DxIsle – Startfehler",
+            "Die lokale Website konnte nicht gestartet werden.\\n\\n"
+            f"{exc}",
+        )
+        raise SystemExit(1)
+
     window = DxIsleWindow()
+    window.local_website_server = local_website_server
     window.show()
     sys.exit(app.exec())
 
