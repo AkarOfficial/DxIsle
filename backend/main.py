@@ -111,10 +111,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 continue
 
             message_type = message.get("type")
-            if message_type == "vitals":
-                print("[DxIsle] Private Vitaldaten empfangen (werden nicht protokolliert).")
-            else:
-                print(f"[DxIsle] Nachricht empfangen: {message}")
+            print(f"[DxIsle] Nachricht empfangen: {message}")
 
             # Raum erstellen
             if message_type == "create":
@@ -297,55 +294,6 @@ async def websocket_endpoint(websocket: WebSocket):
                         "long": player["long"],
                         "alt": player["alt"],
                         "lastUpdate": player["lastUpdate"],
-                    }
-                )
-
-            # Eigene Survival-Vitals: niemals an den Raum broadcasten.
-            # Die Daten werden ausschließlich an genau diese WebSocket-Verbindung
-            # zurückgegeben. Sie werden nicht im Raum-/Spielerobjekt gespeichert.
-            elif message_type == "vitals":
-                if not current_room or not current_player:
-                    continue
-
-                room = rooms.get(current_room)
-                if not room or room["connections"].get(current_player) is not websocket:
-                    continue
-
-                valid = message.get("valid") is True
-                if not valid:
-                    await send_message(
-                        websocket,
-                        {
-                            "type": "vitals_update",
-                            "valid": False,
-                            "message": str(message.get("message", "Keine aktuellen lokalen Spieldaten."))[:180],
-                        }
-                    )
-                    continue
-
-                try:
-                    values = {
-                        key: float(message.get(key))
-                        for key in ("health", "food", "water", "growth")
-                    }
-                except (TypeError, ValueError):
-                    continue
-
-                if any(not (0.0 <= value <= 1.0) for value in values.values()):
-                    continue
-
-                dinosaur = str(message.get("dinosaur", "")).strip()[:48]
-                if not dinosaur:
-                    continue
-
-                await send_message(
-                    websocket,
-                    {
-                        "type": "vitals_update",
-                        "valid": True,
-                        **values,
-                        "dinosaur": dinosaur,
-                        "modified_local": str(message.get("modified_local", ""))[:16],
                     }
                 )
 
